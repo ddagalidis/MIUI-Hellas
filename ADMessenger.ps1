@@ -44,7 +44,7 @@ $grid = New-Object System.Windows.Forms.DataGridView
 $grid.Location = New-Object System.Drawing.Point(20, 70)
 $grid.Size = New-Object System.Drawing.Size(1020, 430)
 $grid.SelectionMode = "FullRowSelect"
-$grid.MultiSelect = $false
+$grid.MultiSelect = $true
 $grid.ReadOnly = $true
 $grid.AllowUserToAddRows = $false
 $grid.AllowUserToDeleteRows = $false
@@ -214,6 +214,21 @@ function Send-MessageToObject {
     }
 }
 
+function Get-SelectedObjects {
+    $selectedRows = @($grid.SelectedRows)
+    if ($selectedRows.Count -eq 0) {
+        return @()
+    }
+
+    $selectedObjects = foreach ($row in $selectedRows) {
+        if ($null -ne $row.DataBoundItem) {
+            $row.DataBoundItem
+        }
+    }
+
+    return @($selectedObjects)
+}
+
 $btnRefresh.Add_Click({
     try {
         Write-Log "Φόρτωση αντικειμένων από Active Directory..."
@@ -230,22 +245,46 @@ $txtSearch.Add_TextChanged({ Apply-Filter })
 $comboType.Add_SelectedIndexChanged({ Apply-Filter })
 
 $grid.Add_SelectionChanged({
-    if ($grid.SelectedRows.Count -gt 0) {
-        $selected = $grid.SelectedRows[0].DataBoundItem
+    $selectedObjects = Get-SelectedObjects
+
+    if ($selectedObjects.Count -eq 0) {
+        $lblSelected.Text = "Επιλεγμένο αντικείμενο: -"
+    }
+    elseif ($selectedObjects.Count -eq 1) {
+        $selected = $selectedObjects[0]
         $lblSelected.Text = "Επιλεγμένο αντικείμενο: [$($selected.Type)] $($selected.Name) - $($selected.Target)"
+    }
+    else {
+        $previewNames = ($selectedObjects | Select-Object -First 3 -ExpandProperty Name) -join ", "
+        if ($selectedObjects.Count -gt 3) {
+            $previewNames += ", ..."
+        }
+
+        $lblSelected.Text = "Επιλεγμένα αντικείμενα: $($selectedObjects.Count) ($previewNames)"
     }
 })
 
 $btnSend.Add_Click({
-    if ($grid.SelectedRows.Count -eq 0) {
+    $selectedObjects = Get-SelectedObjects
+
+    if ($selectedObjects.Count -eq 0) {
         Write-Log "Επίλεξε πρώτα ένα αντικείμενο από τη λίστα."
         return
     }
 
-    $selected = $grid.SelectedRows[0].DataBoundItem
-
     try {
-        Send-MessageToObject -Object $selected -Message $txtMessage.Text.Trim()
+        Write-Log "Έναρξη αποστολής σε $($selectedObjects.Count) επιλεγμένα αντικείμενα."
+
+        foreach ($selected in $selectedObjects) {
+            try {
+                Send-MessageToObject -Object $selected -Message $txtMessage.Text.Trim()
+            }
+            catch {
+                Write-Log "Σφάλμα σε '$($selected.Name)': $($_.Exception.Message)"
+            }
+        }
+
+        Write-Log "Ολοκληρώθηκε η αποστολή για τα επιλεγμένα αντικείμενα."
     }
     catch {
         Write-Log "Σφάλμα αποστολής: $($_.Exception.Message)"
